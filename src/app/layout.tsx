@@ -34,9 +34,6 @@ export default function RootLayout({
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         
-        {/* Preload first hero frame WebP for immediate paint */}
-        <link rel="preload" as="image" href="/Hero_Frames/ezgif-frame-001.webp" type="image/webp" />
-        
         {/* High performance font loading with display=swap */}
         <link
           rel="stylesheet"
