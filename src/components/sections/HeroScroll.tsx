@@ -1,21 +1,27 @@
 "use client";
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { motion, useScroll, useTransform, useAnimationFrame, useMotionValueEvent } from 'framer-motion';
 import { Mail, Github, Linkedin } from 'lucide-react';
 import { ScrambleText } from '../ScrambleText';
 import { ScrambleParagraph } from '../ScrambleParagraph';
-import { getHeroFrames, isHeroPreloaded, startHeroPreload, subscribeHeroPreload } from '@/lib/heroFramePreloader';
+import {
+  HERO_VIDEO_PATH,
+  getHeroVideoUrl,
+  isHeroPreloaded,
+  startHeroPreload,
+  subscribeHeroPreload,
+} from '@/lib/heroFramePreloader';
 
 export const HeroScroll = () => {
   const containerRef = useRef<HTMLDivElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  
-  const [framesLoaded, setFramesLoaded] = useState(() => isHeroPreloaded());
-  const framesRef = useRef<HTMLImageElement[]>(getHeroFrames());
-  const currentFrameRef = useRef(0);
-  const TOTAL_FRAMES = 59;
-  
+  const videoRef = useRef<HTMLVideoElement>(null);
+
+  const [videoSrc, setVideoSrc] = useState<string>(() =>
+    isHeroPreloaded() ? getHeroVideoUrl() : HERO_VIDEO_PATH
+  );
+  const easedTimeRef = useRef(0);
+
   const [isNameHovered, setIsNameHovered] = useState(false);
 
   // Typewriter effect states
@@ -28,95 +34,20 @@ export const HeroScroll = () => {
   const [currentText, setCurrentText] = useState("");
   const [isDeleting, setIsDeleting] = useState(false);
 
-  const rafIdRef = useRef<number>(0);
-
-  // Helper to render frame onto canvas with RAF batching and frame fallback
-  const renderFrameOnCanvas = useCallback((frameIdx: number) => {
-    cancelAnimationFrame(rafIdRef.current);
-    rafIdRef.current = requestAnimationFrame(() => {
-      const canvas = canvasRef.current;
-      const frames = framesRef.current;
-      if (!canvas || frames.length === 0) return;
-
-      // Find target frame or fallback to latest available frame
-      let img = frames[frameIdx];
-      if (!img || !img.complete || img.naturalWidth === 0) {
-        for (let i = frameIdx - 1; i >= 0; i--) {
-          const fallback = frames[i];
-          if (fallback && fallback.complete && fallback.naturalWidth > 0) {
-            img = fallback;
-            break;
-          }
-        }
-      }
-
-      if (!img || !img.complete || img.naturalWidth === 0) return;
-
-      const ctx = canvas.getContext('2d', { alpha: false });
-      if (ctx) {
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        
-        const canvasAspectRatio = canvas.width / canvas.height;
-        const imgAspectRatio = img.naturalWidth / img.naturalHeight;
-        
-        let drawWidth: number, drawHeight: number, offsetX: number, offsetY: number;
-        
-        if (canvasAspectRatio > imgAspectRatio) {
-          drawHeight = canvas.height;
-          drawWidth = img.naturalWidth * (drawHeight / img.naturalHeight);
-          offsetX = (canvas.width - drawWidth) / 2;
-          offsetY = 0;
-        } else {
-          drawWidth = canvas.width;
-          drawHeight = img.naturalHeight * (drawWidth / img.naturalWidth);
-          offsetX = 0;
-          offsetY = (canvas.height - drawHeight) / 2;
-        }
-        
-        ctx.drawImage(
-          img,
-          Math.round(offsetX),
-          Math.round(offsetY),
-          Math.round(drawWidth),
-          Math.round(drawHeight)
-        );
-      }
-    });
-  }, []);
-
-  // Sync frames from preloader
+  // Sync preloaded video Blob URL
   useEffect(() => {
-    // Ensure preload is active
-    startHeroPreload().then((loadedFrames) => {
-      framesRef.current = loadedFrames;
-      setFramesLoaded(true);
-      renderFrameOnCanvas(0);
+    startHeroPreload().then((url) => {
+      setVideoSrc(url);
     });
 
     const unsubscribe = subscribeHeroPreload((_, ready) => {
       if (ready) {
-        framesRef.current = getHeroFrames();
-        setFramesLoaded(true);
-        renderFrameOnCanvas(0);
+        setVideoSrc(getHeroVideoUrl());
       }
     });
 
     return unsubscribe;
-  }, [renderFrameOnCanvas]);
-
-  // Resize canvas
-  useEffect(() => {
-    const handleResize = () => {
-      if (canvasRef.current) {
-        canvasRef.current.width = window.innerWidth;
-        canvasRef.current.height = window.innerHeight;
-        renderFrameOnCanvas(Math.round(currentFrameRef.current));
-      }
-    };
-    handleResize();
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, [renderFrameOnCanvas]);
+  }, []);
 
   // Typewriter effect logic
   useEffect(() => {
@@ -170,31 +101,45 @@ export const HeroScroll = () => {
   // Phase 4: Center CTA (80% -> 100%) - Enters 0.80->0.88
   const phase4Opacity = useTransform(scrollYProgress, [0.80, 0.88], [0, 1]);
 
-  // Frame drawing and smooth frame-seeking logic
+  // Smooth scroll-triggered video progression
   useAnimationFrame(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || framesRef.current.length === 0) return;
-    
-    const progressFactor = Math.min(1, scrollYProgress.get() / 0.75);
-    const targetFrame = progressFactor * (TOTAL_FRAMES - 1);
-    
-    // Smoothly ease the frame index to keep scroll transitions liquid
-    currentFrameRef.current += (targetFrame - currentFrameRef.current) * 0.12;
-    const currentFrame = Math.min(
-      TOTAL_FRAMES - 1,
-      Math.max(0, Math.round(currentFrameRef.current))
-    );
-    
-    renderFrameOnCanvas(currentFrame);
+    const video = videoRef.current;
+    if (!video || !video.duration || Number.isNaN(video.duration)) return;
+
+    const progressFactor = Math.min(1, Math.max(0, scrollYProgress.get() / 0.75));
+    const targetTime = progressFactor * video.duration;
+
+    // Smoothly ease playback time to keep scroll transitions liquid
+    easedTimeRef.current += (targetTime - easedTimeRef.current) * 0.12;
+    const clampedTime = Math.min(video.duration, Math.max(0, easedTimeRef.current));
+
+    if (!video.seeking && Math.abs(video.currentTime - clampedTime) > 0.01) {
+      video.currentTime = clampedTime;
+    }
   });
 
   return (
     <div ref={containerRef} className="h-[600vh] hero-scroll-container">
       <div className="hero-scroll-sticky">
-        <canvas 
-          ref={canvasRef} 
-          className="hero-scroll-canvas relative z-[1]" 
-          style={{ pointerEvents: 'none', willChange: 'transform' }} 
+        <video
+          ref={videoRef}
+          src={videoSrc}
+          muted
+          playsInline
+          preload="auto"
+          disablePictureInPicture
+          onLoadedMetadata={(e) => {
+            const video = e.currentTarget;
+            video.pause();
+            if (video.duration && !Number.isNaN(video.duration)) {
+              const progressFactor = Math.min(1, Math.max(0, scrollYProgress.get() / 0.75));
+              const initialTime = progressFactor * video.duration;
+              easedTimeRef.current = initialTime;
+              video.currentTime = initialTime;
+            }
+          }}
+          className="hero-scroll-canvas relative z-[1] object-contain"
+          style={{ pointerEvents: 'none', willChange: 'transform' }}
         />
         
         {/* Dark Overlay for Text */}
